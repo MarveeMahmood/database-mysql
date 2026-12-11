@@ -84,6 +84,11 @@ INSERT INTO book (bookTitle, bookPrice, stock) VALUES
 
 -- Castle built. 8 guards on duty. 🛡️
 
+-- check
+SELECT * FROM customer;
+SELECT * FROM book;
+SELECT * FROM orders;
+SELECT * FROM order_item;
 
 -- ============================================================
 -- Del B · Försök bryta mot reglerna
@@ -128,7 +133,7 @@ INSERT INTO orders (customerId, status) VALUES (1, 'borttappad');
 -- Lägg in en och ta bort den igen efteråt.
 -- "The hacker builds a fake order to reach the last two guards..."
 INSERT INTO orders (customerId) VALUES (1);
-SET @testId = LAST_INSERT_ID();   -- sparar ordernumret, ingen gissning
+SET @testId = LAST_INSERT_ID();   -- this is anna's fake basket to reach the last two guards
 
 -- Level 7: the Quantity Judge
 -- Regel: en orderrad med antal 0
@@ -143,8 +148,168 @@ DELETE FROM customer WHERE customerId = 1;
 -- Ta bort testordern igen
 DELETE FROM orders WHERE orderId = @testId;
 SELECT * FROM orders;   -- ska vara tom
+DELETE FROM orders WHERE orderId = 2;
 
 -- ============================================================
 -- GAME OVER: 8 attacks, 8 guards, 0 wins.
 -- Nice try, but constraints have ruined all fun. 😄
+-- ============================================================
+
+  -- ============================================================
+-- 🚑 OOPS SECTION: how I accidentally deleted Anna
+-- "Plot twist: the hacker didn't win. I did. Against myself."
+--
+-- What happened:
+-- I deleted the fake basket FIRST, then ran the BOSS line AGAIN.
+-- Anna had no orders anymore, so the BOSS shrugged:
+-- "No history? Not my problem." *Anna vanishes* 💨
+--
+-- Lesson: Del B runs top to bottom, ONCE.
+-- Running old lines again is like replaying a boss fight
+-- after you've already taken away his sword. 🗡️
+-- ============================================================
+
+-- Bring Anna back from the void, with her old number 1
+INSERT INTO customer (customerId, name, email) VALUES (1, 'Anna Berg', 'anna@mail.se');
+
+-- Throw away the fake basket, if it's still there
+DELETE FROM orders WHERE orderId = 2;
+
+-- Check that the castle is clean again
+SELECT * FROM customer;   -- Anna (1) and Erik (2)
+SELECT * FROM orders;     -- tom / empty
+SELECT * FROM book;       -- 5, 2, 0
+
+-- "Anna is back. She doesn't remember anything. Let's keep it that way." 🤫
+  
+  
+
+  -- ============================================================
+-- Del C · En beställning som en transaktion
+-- Uppgift: Anna köper 2 st Röda rummet och 1 st Pippi Långstrump.
+-- En beställning består av flera steg som måste lyckas tillsammans:
+--   1. Skapa en rad i orders för Anna.
+--   2. Ta reda på vilket orderId ordern fick.
+--   3. Lägg in en rad i order_item för varje bok.
+--   4. Minska stock för båda böckerna med rätt antal.
+-- Lägg alla steg i en transaktion och avsluta med COMMIT.
+--
+-- 🛒 Chapter 3: Shopping day at Castle Shop!
+-- "A transaction is a magic bubble: everything inside happens
+--  together, or nothing happens at all."
+-- ============================================================
+
+
+-- ------------------------------------------------------------
+-- Quest 1: Anna goes shopping 🛍️
+-- Sätt 1: läs av numret med SELECT
+-- ------------------------------------------------------------
+
+START TRANSACTION;
+-- "The magic bubble opens. Nothing is saved for real yet..."
+
+INSERT INTO orders (customerId) VALUES (1);
+-- "Anna takes a shopping basket."
+
+SELECT * FROM orders;
+-- Titta på den nya raden och skriv in orderId för hand nedan.
+-- "Anna reads the number on her basket ticket."
+-- OBS: byt ut 2 mot ditt eget orderId om det är ett annat!
+
+INSERT INTO order_item (orderId, bookId, quantity) VALUES
+  (3, 1, 2),   -- 2 st Röda rummet -- changing orderId to my own i.e 3
+  (3, 2, 1);   -- 1 st Pippi Långstrump -- changing orderId to my own i.e 3
+-- "Books go into the basket."
+
+UPDATE book SET stock = stock - 2 WHERE bookId = 1;
+UPDATE book SET stock = stock - 1 WHERE bookId = 2;
+-- "The Stock Counter checks: 5 - 2 = 3, and 2 - 1 = 1. All good!"
+
+COMMIT;
+-- "POP! The bubble closes and everything is saved forever. Quest complete! 🎉"
+
+-- Kontrollera: lagersaldot ska vara 3 för Röda rummet och 1 för Pippi.
+SELECT bookTitle, stock FROM book;
+SELECT * FROM orders;
+
+
+-- ------------------------------------------------------------
+-- Quest 2: Erik wants too much 😈
+-- Uppgift: Nu vill Erik köpa 3 st Pippi Långstrump, men det finns bara 1 kvar. 
+-- Kör samma steg för Erik i en ny transaktion.
+-- Sätt 2: spara numret i en variabel med LAST_INSERT_ID()
+-- ------------------------------------------------------------
+
+-- ============================================================
+-- 🔧 PROBLEMLÖSNING: the forgetful waiter
+-- 👉 (this is the comment box from before, placed ABOVE Erik)
+--
+-- Problem: Eriks INSERT i order_item gav fel 1048
+-- "Column 'orderId' cannot be null". @orderId var tom.
+-- (Samma sak hände med @testId i del B.)
+--
+-- Orsak: DataGrip-tillägget i VS Code håller inte samma session
+-- mellan satserna. "Every line gets a new waiter who doesn't
+-- remember anything."
+-- ============================================================
+
+-- 👉 Test: does the session survive? (run one line at a time in VS Code)
+SET @x = 5;
+SELECT @x;     -- resultat: NULL → sessionen hålls inte
+
+-- 👉 Städa upp Eriks halvfärdiga order
+ROLLBACK;
+SELECT * FROM orders;                    -- hittade Eriks order (orderId 5)
+DELETE FROM orders WHERE orderId = 5;    -- Eriks order borttagen
+
+-- Lösning: Eriks del körs i DataGrip-appen,
+-- som håller en session per konsol.
+-- ============================================================
+
+
+-- ------------------------------------------------------------
+-- Quest 2: Erik wants too much 😈
+-- 👉 Körs i DataGrip-appen, rad för rad!
+-- ------------------------------------------------------------
+
+START TRANSACTION;
+-- "A new magic bubble opens for Erik."
+
+INSERT INTO orders (customerId) VALUES (2);
+SET @orderId = LAST_INSERT_ID();
+-- "Erik's basket ticket is saved automatically. No guessing!"
+
+SELECT @orderId;
+
+INSERT INTO order_item (orderId, bookId, quantity) VALUES (@orderId, 2, 3);
+-- "Erik grabs 3 Pippi books... but only 1 is on the shelf!"
+
+UPDATE book SET stock = stock - 3 WHERE bookId = 2;
+-- Felkod: 3819, Check constraint 'chk_book_stock' is violated
+-- "Stock Counter: '1 - 3 = -2? MINUS books? STOP RIGHT THERE!' 🛡️"
+
+-- Fråga: Vilket steg misslyckas, och med vilket fel?
+-- Svar: Steg 4, UPDATE på stock, med fel 3819 (chk_book_stock).
+
+SELECT * FROM orders;
+-- Fråga: Finns Eriks order där?
+-- Svar: Ja! Felet ångrade bara UPDATE-satsen, inte hela transaktionen.
+-- "Plot twist: Erik's basket is still inside the bubble! 😱"
+
+ROLLBACK;
+-- Avsluta transaktionen så att ingenting av Eriks beställning sparas.
+-- "UNDO! The bubble bursts, and Erik's basket vanishes into thin air. 💨"
+
+
+
+-- Kontrollera att det blev så:
+SELECT * FROM orders;       -- bara Annas order finns kvar
+SELECT * FROM order_item;   -- bara Annas två rader
+SELECT bookTitle, stock FROM book;   -- Pippi är fortfarande 1
+
+-- ============================================================
+-- Chapter 3 complete:
+-- Anna: 1 happy customer with 3 books. 📚
+-- Erik: 0 books, but the shop is still correct. 🛡️
+-- "All or nothing. That's the magic of transactions!"
 -- ============================================================
