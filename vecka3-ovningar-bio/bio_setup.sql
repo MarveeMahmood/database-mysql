@@ -1,5 +1,5 @@
 -- ============================================================
--- Backend och databaser – Vecka 2 · Övningar
+-- Backend och databaser – Vecka 3 · Övningar
 -- Övningsdatabas: bio (en liten biograf)
 --
 -- Så här kör du skriptet i DataGrip:
