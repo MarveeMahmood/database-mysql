@@ -350,3 +350,32 @@ SELECT SUM(customerBalance) FROM customer;
 -- 4. Varför är customerBalance och screeningPrice DECIMAL och inte FLOAT?
 --   [DECIMAL sparar exakta värden. FLOAT avrundar (t.ex. 0.1 + 0.2 blir inte exakt 0.3).
 --    För pengar måste det stämma på öret]
+
+
+-- =============================================================================
+-- EXTRA UTMANING
+-- Anna bokar 2 x Norrsken (150 kr) och 2 x Sista tåget (160 kr). Pengarna räcker inte till båda.
+-- ==================================================
+
+START TRANSACTION;
+-- Norrsken
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (1, 1, 2);
+UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - 2 WHERE screeningId = 1;
+UPDATE customer  SET customerBalance = customerBalance - 2 * 150 WHERE customerId = 1;
+SAVEPOINT efter_norrsken;
+-- Sista tåget
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (1, 4, 2);
+UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - 2 WHERE screeningId = 4;
+UPDATE customer  SET customerBalance = customerBalance - 2 * 160 WHERE customerId = 1;
+
+-- [Fel 3819: Anna har 200 kr, 320 kr behövs]
+-- [2026-12-15 10:33:13:685] [HY000][3819] Check constraint 'chk_balance' is violated.
+ROLLBACK TO SAVEPOINT efter_norrsken;
+COMMIT;
+
+SELECT customerBalance FROM customer WHERE customerId = 1;
+SELECT screeningId, screeningSeatsLeft FROM screening WHERE screeningId IN (1, 4);
+
+-- [Anna har 200 kr kvar. Visning 1: 73 lediga. Visning 4: 78 lediga (oförändrad)]
+
+-- ==============================================================================
