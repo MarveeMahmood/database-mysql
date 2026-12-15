@@ -272,3 +272,100 @@ CALL customer_bookings(1);
 --     Lilla draken  2026-12-19 13:00   6 platser × 100 = 600
 --     Sista tåget   2026-12-19 21:00   2 platser × 160 = 320
 --     Totalt 1220 kr – samma som i Övning 1 C7]
+
+
+-- ==================================================
+-- DEL C. OUT-parametrar
+-- Uppgift: Procedurerna ska skicka tillbaka värden i stället för att visa en tabell.
+-- Använd SELECT … INTO och läs svaret med en @variabel.
+
+-- ==================================================
+
+-- --------------------------------------------------
+-- C1. Whispering Wanda: seats_left(IN p_screeningId INT, OUT p_left INT)
+-- Uppgift: Antal lediga platser på visningen.
+-- Wanda knows how many seats are left. She tells only you. Then forgets she said it.
+-- --------------------------------------------------
+
+DROP PROCEDURE IF EXISTS seats_left;
+DELIMITER //
+CREATE PROCEDURE seats_left(IN p_screeningId INT, OUT p_left INT)
+BEGIN
+  SELECT screeningSeatsLeft INTO p_left
+  FROM screening
+  WHERE screeningId = p_screeningId;
+END //
+DELIMITER ;
+
+CALL seats_left(3, @l);
+SELECT @l;
+-- [2]
+
+
+-- Uppgift: Vad ger seats_left(99, @l)? Det finns ingen visning 99. Får du ett fel?
+-- Gissning: [Screening 99 doesn't exist. Wanda will whisper… nothing?]
+CALL seats_left(99, @l);
+SHOW WARNINGS;
+SELECT @l;
+-- [Inget fel! varning 1329 ses inte.
+-- @l blir NULL, eftersom en OUT-parameter alltid startar som NULL i proceduren
+-- och SELECT … INTO hittade ingen rad att lägga i den]
+
+-- --------------------------------------------------
+-- C2. Wallet Walter: customer_spent(IN p_customerId INT, OUT p_total DECIMAL(10,2))
+-- Uppgift: Hur mycket kunden har bokat för totalt. Kunder utan bokningar ska få 0, inte NULL.
+
+-- --------------------------------------------------
+DROP PROCEDURE IF EXISTS customer_spent;
+DELIMITER //
+CREATE PROCEDURE customer_spent(IN p_customerId INT, OUT p_total DECIMAL(10,2))
+BEGIN
+  SELECT COALESCE(SUM(b.bookingSeats * s.screeningPrice), 0) INTO p_total
+  FROM booking b
+  INNER JOIN screening s ON s.screeningId = b.bookingScreeningId
+  WHERE b.bookingCustomerId = p_customerId;
+END //
+DELIMITER ;
+
+-- Uppgift: Kör customer_spent för alla fyra kunder. Räkna ut Annas summa för hand först.
+-- Gissning (Anna): [2×150 + 2×160 + 6×100 = 300 + 320 + 600 = 1220. Anna, please stop.]
+CALL customer_spent(1, @t);  SELECT @t;   -- [Anna: 1220.00]
+CALL customer_spent(2, @t);  SELECT @t;   -- [Erik: 580.00]
+CALL customer_spent(3, @t);  SELECT @t;   -- [Sara: 1400.00]
+CALL customer_spent(4, @t);  SELECT @t;   -- [Johan: 0.00 tack vare COALESCE, inte NULL]
+
+
+-- --------------------------------------------------
+-- C3. Stats Stella : screening_stats(IN p_screeningId INT, OUT p_sold INT, OUT p_revenue DECIMAL(10,2))
+-- Uppgift: Två värden på en gång: sålda platser och intäkt för visningen.
+-- Visningar utan bokningar ska ge 0 och 0.
+-- --------------------------------------------------
+DROP PROCEDURE IF EXISTS screening_stats;
+DELIMITER //
+CREATE PROCEDURE screening_stats(IN p_screeningId INT, OUT p_sold INT, OUT p_revenue DECIMAL(10,2))
+BEGIN
+  SELECT COALESCE(SUM(b.bookingSeats), 0),
+         COALESCE(SUM(b.bookingSeats * s.screeningPrice), 0)
+  INTO p_sold, p_revenue
+  FROM screening s
+  LEFT JOIN booking b ON b.bookingScreeningId = s.screeningId
+  WHERE s.screeningId = p_screeningId;
+END //
+DELIMITER ;
+
+-- Uppgift: Varför måste du använda LEFT JOIN för att Robotkatten (visning 6) ska ge 0?
+-- [LEFT JOIN behåller visningen även om den inte har några bokningar.
+-- Med INNER JOIN försvinner visning 6 helt, eftersom den inte har någon matchande bokning.
+-- LEFT JOIN + COALESCE ger då 0 i stället för NULL]
+
+-- Uppgift: Testa screening_stats för visning 1 och 3.
+-- Gissning: [Norrsken: Anna 2 + Erik 3. Lilla draken: Sara 4 + Anna 6.
+CALL screening_stats(1, @sold, @rev);
+SELECT @sold, @rev;
+
+CALL screening_stats(3, @sold, @rev);
+SELECT @sold, @rev;
+
+CALL screening_stats(6, @sold, @rev);
+SELECT @sold, @rev;
+
