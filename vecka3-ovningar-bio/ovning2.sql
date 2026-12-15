@@ -156,3 +156,119 @@ SELECT @ok;
 -- Gissning: [7 >= 7, so yes. Exactly old enough. The bare minimum, just like Ivan.🙃]
 CALL age_check(6, 7, @ok);
 SELECT @ok;
+
+-- ================================================================
+-- DEL B : IN-parametrar och JOIN
+-- ==================================================
+
+-- Uppgift: Skriv tre procedurer som tar emot ett värde och visar en tabell.
+-- Three new hires. Each gets ONE piece of info (IN) and prints a list.
+-- Basically the cinema's version of "can you send me that in a spreadsheet?"
+-- ==================================================
+
+-- --------------------------------------------------
+-- B1. Program Petra – get_program(IN p_date DATE)
+-- Uppgift: Dagens program: tid, filmtitel, salong, pris och lediga platser
+-- för alla visningar den dagen, i tidsordning.
+-- Petra prints the daily program. She's been asked "what's on tonight?" 400 times today.🙃
+-- Petra matches numbers to names all day so the owner never has to read "movie 3, hall 2".
+-- She's basically a human JOIN. Nobody thanks her.
+-- --------------------------------------------------
+
+DROP PROCEDURE IF EXISTS get_program;
+DELIMITER //
+CREATE PROCEDURE get_program(IN p_date DATE)
+BEGIN
+  SELECT TIME(s.screeningStart) AS startTime,
+         m.movieTitle,
+         h.hallName,
+         s.screeningPrice,
+         s.screeningSeatsLeft
+  FROM screening s
+  INNER JOIN movie m ON m.movieId = s.screeningMovieId
+  INNER JOIN hall  h ON h.hallId  = s.screeningHallId
+  WHERE DATE(s.screeningStart) = p_date
+  ORDER BY s.screeningStart;
+END //
+DELIMITER ;
+
+-- Uppgift: Kör get_program('2026-12-18'). Vilka två filmer går den dagen?
+-- Gissning: [Two movies on a Friday. Wild night at Cinema Ljuset.]
+
+CALL get_program('2026-12-18');
+--    [Kaffe och kaos 18:00 (Salong 2) och Norrsken 19:00 (Salong 1)]
+
+
+-- Uppgift: Vad händer med get_program('2026-12-24')?
+-- Gissning: [Christmas Eve. Everyone's at home eating. Even the database.]
+CALL get_program('2026-12-24');
+-- [Ett tomt resultat, 0 rader, men inget fel. Det finns inga visningar den dagen]
+
+-- --------------------------------------------------
+-- B2. Genre Greta:  movies_in_genre(IN p_genreName VARCHAR(50))
+-- Uppgift: Titel och längd för alla filmer i genren, sorterat på titel. Genren anges med namn.
+-- Greta knows every genre by heart. She refuses to use ID numbers. "I'm not a robot."
+-- --------------------------------------------------
+
+DROP PROCEDURE IF EXISTS movies_in_genre;
+DELIMITER //
+CREATE PROCEDURE movies_in_genre(IN p_genreName VARCHAR(50))
+BEGIN
+  SELECT m.movieTitle, m.movieMinutes
+  FROM genre g
+  INNER JOIN movie_genre mg ON mg.mgGenreId = g.genreId
+  INNER JOIN movie m        ON m.movieId    = mg.mgMovieId
+  WHERE g.genreName = p_genreName
+  ORDER BY m.movieTitle;
+END //
+DELIMITER ;
+
+-- Uppgift: Hur många tabeller behöver movies_in_genre? Visa vägen i ER-diagrammet.
+-- [Tre: genre → movie_genre → movie.
+-- Namnet finns i genre, titel och längd finns i movie, och movie_genre kopplar ihop dem]
+
+-- Uppgift: Kör movies_in_genre('Drama') och sedan movies_in_genre('drama'). Samma svar?
+CALL movies_in_genre('Drama');
+-- [4 filmer: Kaffe och kaos 95, Norrsken 118, Sista tåget 130, Vinterljus 104]
+
+-- Gissning: [Lowercase drama? Surely MySQL is picky… or is it?
+CALL movies_in_genre('drama');
+-- [Samma svar. MySQL bryr sig inte om stora/små bokstäver när den jämför text
+-- (standard-collation är case-insensitive)]
+
+-- Uppgift: Prova också Skräck.
+CALL movies_in_genre('Skräck');
+-- [Tomt resultat. Genren finns, men den har inga filmer]
+
+
+-- --------------------------------------------------
+-- B3. Receipt Rita: customer_bookings(IN p_customerId INT)
+-- Uppgift: Kundens bokningar: filmtitel, starttid, antal platser och totalpris
+-- (antal gånger pris), i tidsordning.
+-- Rita prints receipts. Customers love her until they see the total. 🙃
+-- --------------------------------------------------
+
+DROP PROCEDURE IF EXISTS customer_bookings;
+DELIMITER //
+CREATE PROCEDURE customer_bookings(IN p_customerId INT)
+BEGIN
+  SELECT m.movieTitle,
+         s.screeningStart,
+         b.bookingSeats,
+         b.bookingSeats * s.screeningPrice AS totalPrice
+  FROM booking b
+  INNER JOIN screening s ON s.screeningId = b.bookingScreeningId
+  INNER JOIN movie m     ON m.movieId     = s.screeningMovieId
+  WHERE b.bookingCustomerId = p_customerId
+  ORDER BY s.screeningStart;
+END //
+DELIMITER ;
+
+-- Uppgift: Kör customer_bookings(1). Stämmer Annas totalpriser med det du räknar fram för hand?
+-- Gissning: [Anna + friends + three movies = a very long receipt.]
+CALL customer_bookings(1);
+--    [Ja, det stämmer:
+--     Norrsken      2026-12-18 19:00   2 platser × 150 = 300
+--     Lilla draken  2026-12-19 13:00   6 platser × 100 = 600
+--     Sista tåget   2026-12-19 21:00   2 platser × 160 = 320
+--     Totalt 1220 kr – samma som i Övning 1 C7]
