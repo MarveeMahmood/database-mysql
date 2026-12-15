@@ -183,4 +183,170 @@ LEFT JOIN screening s ON s.screeningMovieId = m.movieId
 -- [Villkoret står i ON. Det bestämmer bara vilka visningar som matchar.
 -- LEFT JOIN behåller ändå alla filmer]
 
+-- ==================================================
 
+-- DEL D · The Rewind Button (förstå transaktioner)
+-- Skript 1
+START TRANSACTION;
+UPDATE customer SET customerBalance = customerBalance - 100 WHERE customerId = 1;
+UPDATE customer SET customerBalance = customerBalance + 100 WHERE customerId = 3;
+ROLLBACK;
+SELECT customerName, customerBalance FROM customer WHERE customerId IN (1, 3);
+
+-- Gissning: [ROLLBACK = the undo button. Nothing changes. Sara stays broke.]
+-- [2026-12-15 00:46:00:020] 2 rows retrieved starting from 1 in 315 ms (execution: 3 ms, fetching: 312 ms)
+
+-- Skript 2
+START TRANSACTION;
+UPDATE customer SET customerBalance = customerBalance - 300 WHERE customerId = 2;
+UPDATE customer SET customerBalance = customerBalance + 300 WHERE customerId = 3;
+COMMIT;
+SELECT customerName, customerBalance FROM customer WHERE customerId IN (2, 3);
+
+-- Gissning: [Erik can't go to -100, so it fails…
+-- [2026-12-15 00:50:17:007] [HY000][3819] Check constraint 'chk_balance' is violated.
+
+-- [Första UPDATE ger fel 3819 (chk_balance, Erik skulle få -100). Bara den satsen stoppas.
+--  Andra UPDATE lyckas och COMMIT sparar den. Erik 200, Sara 300.
+--  Totalt före: 1000 kr. Efter: 1300 kr. 300 kr skapades ur tomma luften!]
+
+-- Skript 3
+START TRANSACTION;
+UPDATE screening SET screeningPrice = 200 WHERE screeningId = 1;
+SAVEPOINT pris;
+UPDATE screening SET screeningPrice = 50 WHERE screeningId = 2;
+ROLLBACK TO SAVEPOINT pris;
+UPDATE screening SET screeningPrice = 120 WHERE screeningId = 3;
+COMMIT;
+SELECT screeningId, screeningPrice FROM screening WHERE screeningId <= 3;
+
+-- Gissning: [Back to the checkpoint – the 50 kr deal is undone.
+-- Cheap tickets were a dream.]
+
+-- Skript 4
+START TRANSACTION;
+UPDATE customer SET customerBalance = 0 WHERE customerId = 4;
+CREATE TABLE note (noteId INT PRIMARY KEY);
+ROLLBACK;
+SELECT customerName, customerBalance FROM customer WHERE customerId = 4;
+
+-- Gissning: [CREATE TABLE secretly saves everything. ROLLBACK shows up too late to the party.
+--  CREATE TABLE gör en implicit COMMIT, så UPDATE sparades innan. ROLLBACK har inget att ångra]
+
+-- Skript 5
+START TRANSACTION;
+UPDATE customer SET customerBalance = customerBalance - 150 WHERE customerId = 1;
+UPDATE customer SET customerBalance = customerBalance + 150 WHERE customerId = 9;
+COMMIT;
+SELECT SUM(customerBalance) FROM customer;
+
+-- Gissning: [Summan blir 850. Kund 9 finns inte, så andra UPDATE ändrade 0 rader – inget fel.
+-- Anna förlorade 150 kr som inte kom fram någonstans.
+-- Jag kunde ha tittat på "0 rows affected" efter andra UPDATE.
+-- Jag kunde också ha jämfört SUM(customerBalance) före och efter.
+-- Om något inte stämmer kunde jag ha kört ROLLBACK i stället för COMMIT.
+-- always check before COMMIT, because after COMMIT you can't go back.
+-- but before commit we can still go back i.e ROLLBACK.
+
+-- | Skript | Det som hände                                   |
+-- |   1    | [Anna 500, Sara 0 – allt ångrat]                 |
+-- |   2    | [Fel 3819, men Sara fick 300 – pengar skapades]  |
+-- |   3    | [1: 200, 2: 130, 3: 120]                         |
+-- |   4    | [Johan 0, tabellen note finns – implicit commit] |
+-- |   5    | [Summa 850 – 150 kr försvann]                    |
+
+
+-- ==================================================
+-- DEL E The Ticket Machine (skriv transaktioner)
+-- En bokning = 3 steg som lyckas eller misslyckas TILLSAMMANS:
+-- 1) INSERT i booking  2) minska screeningSeatsLeft  3) dra pengar från kunden
+-- ==================================================
+
+-- 1. Johan bokar 2 platser på visning 3 (100 kr)
+START TRANSACTION;
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (4, 3, 2);
+UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - 2 WHERE screeningId = 3;
+UPDATE customer  SET customerBalance = customerBalance - 2 * 100 WHERE customerId = 4;
+COMMIT;
+
+-- Kontroll
+SELECT c.customerName, m.movieTitle, b.bookingSeats, s.screeningSeatsLeft
+FROM booking b
+INNER JOIN customer c  ON c.customerId  = b.bookingCustomerId
+INNER JOIN screening s ON s.screeningId = b.bookingScreeningId
+INNER JOIN movie m     ON m.movieId     = s.screeningMovieId
+WHERE b.bookingScreeningId = 3;
+
+-- [Sara 4, Anna 6, Johan 2. Lediga platser: 0. Johan har nu 100 kr]
+-- Johan finally booked something. Two seats. For himself and his ego.
+
+
+-- 2. Erik kommer för sent
+START TRANSACTION;
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (2, 3, 1);
+UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - 1 WHERE screeningId = 3;
+-- [Fel 3819: chk_seats_left – 0 - 1 = -1 är inte tillåtet]
+SELECT * FROM booking;
+-- [Ja, Eriks bokning syns! Den är inte sparad, men den finns i MIN pågående transaktion]
+ROLLBACK;
+SELECT * FROM booking WHERE bookingCustomerId = 2;
+
+-- [Bara Eriks två gamla bokningar. Den nya är borta]
+-- Erik is late. Again. The database said no before the bouncer even had to.
+
+
+-- 3. Sara har inga pengar
+START TRANSACTION;
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (3, 6, 1);
+UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - 1 WHERE screeningId = 6;
+UPDATE customer  SET customerBalance = customerBalance - 90 WHERE customerId = 3;
+-- [Steg 3 misslyckas: fel 3819, chk_balance – 0 - 90 = -90]
+ROLLBACK;
+
+-- Spelar ordningen någon roll?
+-- [Nej, inte för resultatet. ROLLBACK ångrar alla steg ändå.
+-- Men det är smart att lägga det som oftast misslyckas först – då gör man mindre jobb i onödan]
+
+
+-- 4. Anna ger 150 kr till Sara
+SELECT SUM(customerBalance) FROM customer;
+-- [800 (efter E1). Med ny bio_setup: 1000]
+
+START TRANSACTION;
+SELECT customerBalance FROM customer WHERE customerId = 1 FOR UPDATE; -- occupied sign
+-- [500 – och nu är Annas rad låst för andra]
+UPDATE customer SET customerBalance = customerBalance - 150 WHERE customerId = 1;
+UPDATE customer SET customerBalance = customerBalance + 150 WHERE customerId = 3;
+COMMIT;
+SELECT SUM(customerBalance) FROM customer;
+
+-- [Samma summa som före. Pengar flyttas, de skapas inte och försvinner inte.
+--  Det kan inte vara en constraint, för CHECK kollar bara EN rad åt gången.
+-- CHECK is a guard who checks each wallet one by one: "No negative money? OK, next." He never counts the whole cinema's money. That job is ours
+--  Summan gäller hela tabellen, så det är vi och vår kod och transaktionen som måste hålla regeln]
+
+-- Anna gives Sara 150 kr. Sara can finally afford… one ticket and half a popcorn.
+
+-- ==================================================
+-- 📓 DEL F · Diskutera
+-- ==================================================
+-- 1. Vilka bokstäver i ACID använde du i del E?
+--   [A – Atomicity: E2 och E3, ROLLBACK ångrade alla tre stegen.
+--    C – Consistency: CHECK-reglerna (inga minusplatser, inget minussaldo) stoppade felaktig data.
+--    I – Isolation: E4, FOR UPDATE låste Annas rad.
+--    D – Durability: E1, efter COMMIT är bokningen sparad, även om servern startar om]
+    -- It happened when Johan booked and you pressed COMMIT, the booking was saved for good. Even if the computer crashes or MySQL restarts, Johan's booking is still there.
+    -- [Johan's ticket survives anything. A power cut, a crash, Erik crying.]
+
+-- 2. Två kunder bokar de två sista platserna exakt samtidigt. Varför blir det inte minus?
+--   [UPDATE låser raden, så kund 2 får vänta tills kund 1 är klar. [we did this in the exercise where there were two sessions at the same time in a bank]
+--    Sen skulle kund 2 få -2, och CHECK chk_seats_left stoppar det]
+-- UPDATE = sitting down in the seat. FOR UPDATE = putting your jacket on the seat first, so nobody takes it while you buy popcorn.
+
+-- 3. Vad måste en app göra när en sats i en transaktion ger fel?
+--   [Fånga felet och köra ROLLBACK – inte COMMIT. MySQL stoppar bara satsen som gick fel,
+--    inte hela transaktionen. Det var därför pengar skapades i skript 2]
+
+-- 4. Varför är customerBalance och screeningPrice DECIMAL och inte FLOAT?
+--   [DECIMAL sparar exakta värden. FLOAT avrundar (t.ex. 0.1 + 0.2 blir inte exakt 0.3).
+--    För pengar måste det stämma på öret]
