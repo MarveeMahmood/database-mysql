@@ -412,3 +412,53 @@ CREATE TABLE review (
   CONSTRAINT chk_review_stars   CHECK (reviewStars BETWEEN 1 AND 5)
 );
 
+DROP TRIGGER IF EXISTS trg_review_before_insert;
+DELIMITER //
+CREATE TRIGGER trg_review_before_insert
+BEFORE INSERT ON review
+FOR EACH ROW
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM booking b
+    INNER JOIN screening s ON s.screeningId = b.bookingScreeningId
+    WHERE b.bookingCustomerId = NEW.reviewCustomerId
+      AND s.screeningMovieId  = NEW.reviewMovieId
+  ) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Kunden har inte bokat den här filmen';
+  END IF;
+END //
+DELIMITER ;
+
+-- Testa:
+INSERT INTO review (reviewCustomerId, reviewMovieId, reviewStars, reviewText) VALUES (1, 1, 5, 'Magisk!');
+INSERT INTO review (reviewCustomerId, reviewMovieId, reviewStars) VALUES (2, 1, 3);
+INSERT INTO review (reviewCustomerId, reviewMovieId, reviewStars) VALUES (3, 3, 4);
+INSERT INTO review (reviewCustomerId, reviewMovieId, reviewStars) VALUES (1, 3, 2);
+INSERT INTO review (reviewCustomerId, reviewMovieId, reviewStars) VALUES (2, 2, 4);
+--    [Alla fem går igenom]
+
+INSERT INTO review (reviewCustomerId, reviewMovieId, reviewStars) VALUES (1, 6, 4);
+--    [Fel 1644: Kunden har inte bokat den här filmen – triggern. Anna har inte bokat Robotkatten]
+-- [2026-12-16 16:41:20:323] [45000][1644] Kunden har inte bokat den här filmen
+
+INSERT INTO review (reviewCustomerId, reviewMovieId, reviewStars) VALUES (1, 1, 4);
+--    [Fel 1062: Duplicate entry – PK. Anna har redan recenserat Norrsken]
+-- [2026-12-16 16:42:03:371] [23000][1062] Duplicate entry '1-1' for key 'review.PRIMARY'
+
+INSERT INTO review (reviewCustomerId, reviewMovieId, reviewStars) VALUES (1, 4, 6);
+--    [Fel 3819: chk_review_stars – betyget måste vara 1–5]
+    -- [2026-12-16 16:42:27:294] [HY000][3819] Check constraint 'chk_review_stars' is violated.
+
+
+
+    -- Uppgift: Topplista – alla filmer, antal recensioner och snittbetyg med en decimal, bäst först.
+SELECT m.movieTitle,
+       COUNT(r.reviewMovieId)       AS antalRecensioner,
+       ROUND(AVG(r.reviewStars), 1) AS snittbetyg
+FROM movie m
+LEFT JOIN review r ON r.reviewMovieId = m.movieId
+GROUP BY m.movieId, m.movieTitle
+ORDER BY snittbetyg DESC, m.movieTitle;
+--    [Kaffe och kaos 1 – 4.0, Norrsken 2 – 4.0, Lilla draken 2 – 3.0,
+--     sedan Robotkatten, Sista tåget, Vinterljus med 0 och NULL]
