@@ -230,4 +230,63 @@ SELECT screeningId, screeningPrice FROM screening;
 
 -- ==================================================
 
+-- ==================================================
+-- DEL C. AFTER UPDATE loggar prisändringar
+-- The AFTER robot: once a price has changed, it writes it down in the log.
+-- ==================================================
+-- Uppgift: Skriv trg_screening_after_update som lägger in en rad i screening_price_log
+--          varje gång priset ändras. Om bara starttiden ändras ska ingenting loggas.
+--          Använd <=> så att NULL hanteras rätt.
+DROP TRIGGER IF EXISTS trg_screening_after_update;
+DELIMITER //
+CREATE TRIGGER trg_screening_after_update
+AFTER UPDATE ON screening
+FOR EACH ROW
+BEGIN
+  IF NOT (OLD.screeningPrice <=> NEW.screeningPrice) THEN
+    INSERT INTO screening_price_log (logScreeningId, oldPrice, newPrice)
+    VALUES (NEW.screeningId, OLD.screeningPrice, NEW.screeningPrice);
+  END IF;
+END //
+DELIMITER ;
+
+-- [<=> är "lika med" som också fungerar med NULL. NULL <=> NULL blir sant,
+--  medan NULL = NULL blir NULL. Så vi loggar bara när priset verkligen ändrats]
+
+-- Kör en i taget. Gissa först hur många rader loggen har efteråt.
+-- Steg 1
+UPDATE screening SET screeningPrice = 140 WHERE screeningId = 2;
+SELECT COUNT(*) FROM screening_price_log;
+--    [1 , priset ändrades 130 → 140]
+
+-- Steg 2
+UPDATE screening SET screeningStart = '2026-12-18 18:30' WHERE screeningId = 2;
+SELECT COUNT(*) FROM screening_price_log;
+--    [1 , bara tiden ändrades, inget loggas]
+
+-- Steg 3
+UPDATE screening SET screeningPrice = screeningPrice + 10 WHERE screeningMovieId = 3;
+SELECT COUNT(*) FROM screening_price_log;
+--    [3 , Lilla draken har två visningar (3 och 5), en rad var]
+
+-- Steg 4
+UPDATE screening SET screeningPrice = 100 WHERE screeningId = 3;
+SELECT COUNT(*) FROM screening_price_log;
+--    [4 , priset ändrades 110 → 100]
+
+-- Steg 5
+UPDATE screening SET screeningPrice = 30 WHERE screeningId = 6;
+-- [45000][1644] Priset får inte vara under 50 kr
+
+SELECT COUNT(*) FROM screening_price_log;
+--    [4 , B3-triggern stoppar (under 50 kr), så inget ändras och inget loggas]
+
+-- Uppgift: Skriv en fråga som visar loggen så att en människa kan läsa den.
+SELECT m.movieTitle, s.screeningStart, l.oldPrice, l.newPrice, l.changedAt
+FROM screening_price_log l
+INNER JOIN screening s ON s.screeningId = l.logScreeningId
+INNER JOIN movie m     ON m.movieId     = s.screeningMovieId
+ORDER BY l.logId;
+-- ==================================================================================
+
 
