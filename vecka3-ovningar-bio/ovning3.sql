@@ -114,7 +114,120 @@ SELECT movieId, movieTitle, movieAgeLimit FROM movie WHERE movieId > 6;
 
 -- BEFORE = fix your hair before the photo. AFTER = the photo is already on Instagram.
 
+-- ==================================================
+-- DEL B. BEFORE-triggers som städar och stoppar
+-- The BEFORE robots: they check every paper before it goes into the drawer.
+-- ==================================================
+
+-- --------------------------------------------------
+-- B1. Rena e-postadresser
+-- Uppgift: Skriv trg_customer_before_insert som tar bort mellanslag runt namn och e-post
+--          och gör e-posten till små bokstäver.
+-- --------------------------------------------------
+DROP TRIGGER IF EXISTS trg_customer_before_insert;
+DELIMITER //
+CREATE TRIGGER trg_customer_before_insert
+BEFORE INSERT ON customer
+FOR EACH ROW
+BEGIN
+  SET NEW.customerName  = TRIM(NEW.customerName);
+  SET NEW.customerEmail = LOWER(TRIM(NEW.customerEmail));
+END //
+DELIMITER ;
+
+INSERT INTO customer (customerName, customerEmail) VALUES (' Nils Holm ', ' NILS@Mail.SE ');
+INSERT INTO customer (customerName, customerEmail) VALUES ('Nils H', 'Nils@mail.se ');
+-- [23000][1062] Duplicate entry 'nils@mail.se' for key 'customer.customerEmail'
+
+SELECT * FROM customer;
+
+-- Uppgift: Hur ser Nils rad ut? Vad händer med den andra satsen, och varför är det bra?
+--    [Nils rad: 'Nils Holm' och 'nils@mail.se' , inga mellanslag, små bokstäver.
+--     Andra satsen ger fel 1062 (UNIQUE), eftersom e-posten också blir 'nils@mail.se'.
+--     Det är bra: samma person kan inte registrera sig två gånger bara genom att skriva
+--     med stora bokstäver eller ett extra mellanslag]
+
+-- Uppgift: Kör UPDATE … WHERE customerId = 2. Städas adressen? Skriv den trigger som behövs.
+UPDATE customer SET customerEmail = ' ERIK@example.COM' WHERE customerId = 2;
+SELECT customerEmail FROM customer WHERE customerId = 2;
+--    [Nej, ERIK@example.COM sparas som den är. Triggern körs bara vid INSERT, inte UPDATE]
+
+DROP TRIGGER IF EXISTS trg_customer_before_update;
+DELIMITER //
+CREATE TRIGGER trg_customer_before_update
+BEFORE UPDATE ON customer
+FOR EACH ROW
+BEGIN
+  SET NEW.customerName  = TRIM(NEW.customerName);
+  SET NEW.customerEmail = LOWER(TRIM(NEW.customerEmail));
+END //
+DELIMITER ;
+
+UPDATE customer SET customerEmail = ' ERIK@example.COM' WHERE customerId = 2;
+SELECT customerEmail FROM customer WHERE customerId = 2;
+--    [erik@example.com : nu städas den]
+
+-- One robot for new customers, one for changes. Robots don't multitask. 🤖
 
 
+-- --------------------------------------------------
+-- B2. Lediga platser från salongen
+-- Uppgift: Skriv trg_screening_before_insert som sätter NEW.screeningSeatsLeft
+--          till salongens hallSeats.
+-- --------------------------------------------------
+DROP TRIGGER IF EXISTS trg_screening_before_insert;
+DELIMITER //
+CREATE TRIGGER trg_screening_before_insert
+BEFORE INSERT ON screening
+FOR EACH ROW
+BEGIN
+  SET NEW.screeningSeatsLeft = (SELECT hallSeats FROM hall WHERE hallId = NEW.screeningHallId);
+END //
+DELIMITER ;
 
-    
+INSERT INTO screening (screeningMovieId, screeningHallId, screeningStart, screeningPrice, screeningSeatsLeft)
+VALUES (5, 2, '2026-12-21 19:00', 120, 999);
+SELECT screeningId, screeningSeatsLeft FROM screening WHERE screeningMovieId = 5;
+
+-- Uppgift: Vad står i screeningSeatsLeft för den nya visningen?
+--    [40 : Salong 2 har 40 platser. Appens 999 ignorerades]
+
+-- Uppgift: Varför går det inte att lösa det här med en CHECK?
+--    [En CHECK kan bara titta på raden själv, inte läsa från en annan tabell (hall).
+--     Och en CHECK kan bara säga ja eller nej , den kan inte ändra värdet]
+
+
+-- --------------------------------------------------
+-- B3. Stoppa för låga priser
+-- Uppgift: Skriv trg_screening_before_update som stoppar med SIGNAL och meddelandet
+--          "Priset får inte vara under 50 kr" om det nya priset är under 50.
+-- --------------------------------------------------
+
+DROP TRIGGER IF EXISTS trg_screening_before_update;
+DELIMITER //
+CREATE TRIGGER trg_screening_before_update
+BEFORE UPDATE ON screening
+FOR EACH ROW
+BEGIN
+  IF NEW.screeningPrice < 50 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Priset får inte vara under 50 kr';
+  END IF;
+END //
+DELIMITER ;
+
+UPDATE screening SET screeningPrice = screeningPrice - 60;
+--    [Fel 1644: Priset får inte vara under 50 kr]
+-- [45000][1644] Priset får inte vara under 50 kr
+
+SELECT screeningId, screeningPrice FROM screening;
+
+-- Uppgift: Fick de andra visningarna det nya priset?
+--    [Nej. Inga priser ändrades , alla är som innan]
+
+-- Uppgift: Vad säger det om hur en trigger och satsen som startade den hänger ihop?
+--    [Triggern är en del av satsen. Om triggern stoppar på en rad, ångras hela satsen ,
+--     alla rader. Antingen lyckas allt, eller ingenting]
+
+-- ==================================================
+
+
