@@ -384,3 +384,31 @@ DROP TRIGGER IF EXISTS trg_booking_after_insert_date;
 
 -- A robot that tries to edit the paper it's standing on. MySQL said no. 🙃
 
+-- ==================================================
+-- DEL E. Bygg ut ER-diagrammet: recensioner
+-- Customers can now rate movies.
+-- ==================================================
+
+-- Rita: ny tabell review mellan customer och movie
+--   review: reviewCustomerId (PK, FK), reviewMovieId (PK, FK), reviewStars, reviewText
+--   customer 1 ── N review N ── 1 movie
+
+-- 1. Uppgift: Vilket samband löser den nya tabellen?
+--    [Kund – Film, N:M. En kund kan recensera många filmer, en film kan få många recensioner]
+-- 2. Uppgift: Vilken primärnyckel gör att en kund bara kan recensera en film en gång?
+--    [Sammansatt PK (reviewCustomerId, reviewMovieId)]
+-- 3. Uppgift: Vilket krav går att lösa med constraints, och vilket behöver en trigger?
+--    [Betyg 1–5: CHECK. En gång per film: PK.
+-- "Bara filmer man bokat": trigger, den måste titta i andra tabeller (booking och screening), och det kan inte en CHECK]
+
+CREATE TABLE review (
+  reviewCustomerId INT NOT NULL,
+  reviewMovieId    INT NOT NULL,
+  reviewStars      INT NOT NULL,
+  reviewText       VARCHAR(255),
+  PRIMARY KEY (reviewCustomerId, reviewMovieId),
+  CONSTRAINT fk_review_customer FOREIGN KEY (reviewCustomerId) REFERENCES customer(customerId),
+  CONSTRAINT fk_review_movie    FOREIGN KEY (reviewMovieId)    REFERENCES movie(movieId),
+  CONSTRAINT chk_review_stars   CHECK (reviewStars BETWEEN 1 AND 5)
+);
+
