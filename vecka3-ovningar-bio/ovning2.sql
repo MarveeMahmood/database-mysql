@@ -369,3 +369,155 @@ SELECT @sold, @rev;
 CALL screening_stats(6, @sold, @rev);
 SELECT @sold, @rev;
 
+-- ==================================================
+-- DEL D · INOUT
+-- Uppgift: Skriv ticket_price(INOUT p_price DECIMAL(10,2), IN p_age INT).
+-- Barn under 12 betalar halva priset. Pensionärer från 65 år får 30 % rabatt.
+-- Alla andra betalar fullt pris.
+-- INOUT = you hand over your ticket, and you get the SAME ticket back… with a new price on it.
+-- --------------------------------------------------
+
+DROP PROCEDURE IF EXISTS ticket_price;
+DELIMITER //
+CREATE PROCEDURE ticket_price(INOUT p_price DECIMAL(10,2), IN p_age INT)
+BEGIN
+  IF p_age < 12 THEN
+    SET p_price = p_price * 0.5;
+  ELSEIF p_age >= 65 THEN
+    SET p_price = p_price * 0.7;
+  END IF;
+END //
+DELIMITER ;
+
+-- Förstå. Gissa värdet efter varje rad innan du kör:
+SET @p = 150;
+CALL ticket_price(@p, 8);  SELECT @p;
+-- Gissning: [8 years old, half price. Kids ruin the budget AND get discounts.] [75.00]
+
+CALL ticket_price(@p, 70); SELECT @p;
+-- Gissning: [Grandpa gets 30 % off] [52.50]
+
+SET @q = 150;
+CALL ticket_price(@q, 30); SELECT @q;
+-- Gissning: [30 years old. No discount. Welcome to adulthood.]
+-- [150.00]
+
+-- Uppgift: Varför blir andra raden inte 105?
+-- [Därför att @p redan ändrades till 75 av första CALL. INOUT skriver tillbaka
+-- det nya värdet i samma variabel. Andra CALL räknar 75 × 0,7 = 52,50 – inte 150 × 0,7 = 105]
+
+-- Uppgift: Om en kund är 12 år, vilket pris får den? Vad händer om du skriver p_age <= 12 i stället?
+SET @r = 150;
+CALL ticket_price(@r, 12); SELECT @r;
+-- [150.00 fullt pris. 12 är inte "under 12".
+-- Med p_age <= 12 skulle 12-åringar också få halva priset då följer koden inte regeln längre]
+
+
+-- ==================================================
+-- DEL E. Variabler och IF
+-- Uppgift: Skriv can_book(IN p_customerId INT, IN p_screeningId INT, IN p_seats INT,
+-- OUT p_message VARCHAR(50)) som svarar om bokningen går att göra.
+-- --------------------------------------------------
+
+-- E. Security Sam: can_book
+-- checks everything before anyone books. Seats, money...
+-- ==================================================
+DROP PROCEDURE IF EXISTS can_book;
+DELIMITER //
+CREATE PROCEDURE can_book(IN p_customerId INT, IN p_screeningId INT, IN p_seats INT,
+                          OUT p_message VARCHAR(50))
+BEGIN
+  DECLARE v_seatsLeft INT;
+  DECLARE v_price DECIMAL(6,2);
+  DECLARE v_balance DECIMAL(8,2);
+
+  -- två kolumner till två variabler i samma sats
+  SELECT screeningSeatsLeft, screeningPrice INTO v_seatsLeft, v_price
+  FROM screening
+  WHERE screeningId = p_screeningId;
+
+  SELECT customerBalance INTO v_balance
+  FROM customer
+  WHERE customerId = p_customerId;
+
+  IF v_seatsLeft IS NULL THEN
+    SET p_message = 'Visningen finns inte';
+  ELSEIF p_seats > v_seatsLeft THEN
+    SET p_message = 'Inte tillräckligt med platser';
+  ELSEIF p_seats * v_price > v_balance THEN
+    SET p_message = 'För lite pengar';
+  ELSE
+    SET p_message = 'OK';
+  END IF;
+END //
+DELIMITER ;
+
+-- Gissa svaret för varje anrop, kör och jämför:
+CALL can_book(4, 3, 2, @m);  SELECT @m;
+--  Gissning: [Johan, 2 seats, exactly 2 left, 200 kr of his 300.]
+--    [OK]
+
+CALL can_book(4, 3, 3, @m);  SELECT @m;
+--  Gissning: [3 seats when only 2 exist? Johan, sit on someone's lap? ]
+--  [Inte tillräckligt med platser]
+
+CALL can_book(2, 4, 2, @m);  SELECT @m;
+--  Gissning: [Erik: 2 × 160 = 320, but he has 200. Late AND broke.]
+--  [För lite pengar]
+
+CALL can_book(1, 4, 3, @m);  SELECT @m;
+--  Gissning: [Anna: 3 × 160 = 480, she has 500. Of course Anna can afford it.]
+--    [OK]
+
+CALL can_book(1, 99, 1, @m); SELECT @m;
+--  Gissning: [Screening 99? That's not a show, that's a dream.]
+--  [Visningen finns inte]
+
+CALL can_book(99, 1, 1, @m); SELECT @m;
+--  Gissning: [Customer 99 doesn't exist. Surely Sam notices… right?]
+--    [OK  ← FEL!]
+
+-- Uppgift: Det sista anropet gäller en kund som inte finns. Vad svarar din procedur?
+-- Om den svarar OK: varför, och hur rättar du det?
+-- [Den svarar OK. Kund 99 finns inte, så v_balance blir NULL.
+-- 1 × 150 > NULL blir inte sant (NULL kan inte jämföras), så IF hoppar till ELSE = OK.
+-- Rättning: lägg till en kontroll för kunden: IF v_balance IS NULL = 'Kunden finns inte']
+
+
+-- Rättad version:
+DROP PROCEDURE IF EXISTS can_book;
+DELIMITER //
+CREATE PROCEDURE can_book(IN p_customerId INT, IN p_screeningId INT, IN p_seats INT,
+                          OUT p_message VARCHAR(50))
+BEGIN
+  DECLARE v_seatsLeft INT;
+  DECLARE v_price DECIMAL(6,2);
+  DECLARE v_balance DECIMAL(8,2);
+
+  SELECT screeningSeatsLeft, screeningPrice INTO v_seatsLeft, v_price
+  FROM screening
+  WHERE screeningId = p_screeningId;
+
+  SELECT customerBalance INTO v_balance
+  FROM customer
+  WHERE customerId = p_customerId;
+
+  IF v_seatsLeft IS NULL THEN
+    SET p_message = 'Visningen finns inte';
+  ELSEIF v_balance IS NULL THEN
+    SET p_message = 'Kunden finns inte';
+  ELSEIF p_seats > v_seatsLeft THEN
+    SET p_message = 'Inte tillräckligt med platser';
+  ELSEIF p_seats * v_price > v_balance THEN
+    SET p_message = 'För lite pengar';
+  ELSE
+    SET p_message = 'OK';
+  END IF;
+END //
+DELIMITER ;
+
+CALL can_book(99, 1, 1, @m); SELECT @m;
+-- [Kunden finns inte]
+
+-- Uppgift: Spelar ordningen på villkoren någon roll? Vad händer om pengakontrollen kommer före platskontrollen?
+-- [Ja. IF stannar vid FÖRSTA villkoret som är sant. Om både platser och pengar saknas
