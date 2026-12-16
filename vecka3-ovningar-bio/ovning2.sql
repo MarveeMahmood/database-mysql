@@ -521,3 +521,88 @@ CALL can_book(99, 1, 1, @m); SELECT @m;
 
 -- Uppgift: Spelar ordningen på villkoren någon roll? Vad händer om pengakontrollen kommer före platskontrollen?
 -- [Ja. IF stannar vid FÖRSTA villkoret som är sant. Om både platser och pengar saknas
+
+-- ==================================================
+-- DEL F. En bokning som procedur
+-- Uppgift: Skriv book_tickets(IN p_customerId INT, IN p_screeningId INT, IN p_seats INT,
+--          OUT p_bookingId INT) som:
+--          • stoppar med SIGNAL om p_seats är 0 eller mindre
+--          • hämtar visningens pris till en lokal variabel
+--          • i en transaktion lägger in bokningen, minskar lediga platser och drar pengarna
+--          • skickar tillbaka det nya bokningsnumret med LAST_INSERT_ID()
+-- ==================================================
+DROP PROCEDURE IF EXISTS book_tickets;
+DELIMITER //
+CREATE PROCEDURE book_tickets(IN p_customerId INT, IN p_screeningId INT, IN p_seats INT,
+                              OUT p_bookingId INT)
+BEGIN
+  DECLARE v_price DECIMAL(6,2);
+
+  IF p_seats <= 0 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Antal platser måste vara minst 1';
+  END IF;
+
+  SELECT screeningPrice INTO v_price
+  FROM screening
+  WHERE screeningId = p_screeningId;
+
+  START TRANSACTION;
+    INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats)
+    VALUES (p_customerId, p_screeningId, p_seats);
+    SET p_bookingId = LAST_INSERT_ID();
+
+    UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - p_seats
+    WHERE screeningId = p_screeningId;
+
+    UPDATE customer SET customerBalance = customerBalance - p_seats * v_price
+    WHERE customerId = p_customerId;
+  COMMIT;
+END //
+DELIMITER ;
+
+-- Anrop 1: Johan bokar de två sista platserna på visning 3
+CALL book_tickets(4, 3, 2, @id);
+SELECT @id;
+--    [8 : den nya bokningen. Johan har 100 kr kvar, visning 3 har 0 lediga platser]
+
+-- Anrop 2. Erik försöker boka på samma visning
+CALL book_tickets(2, 3, 1, @id);
+--    [Fel 3819: chk_seats_left. INSERT gick igenom, men UPDATE av platser stoppades]
+
+SELECT * FROM booking;
+--    [Ja, Eriks bokning syns! Den är inte sparad, men den finns i min öppna transaktion]
+
+SELECT @@in_transaction;
+--    [1 = en transaktion är fortfarande öppen. Proceduren stannade vid felet,
+--     men den körde aldrig COMMIT eller ROLLBACK]
+
+-- Uppgift: Vad måste du göra nu för att städa upp? Varför räcker det inte att proceduren stannar?
+ROLLBACK;
+--    [Jag måste köra ROLLBACK själv. Ett fel stoppar bara proceduren, det ångrar inget.
+--     Halva bokningen ligger kvar i transaktionen. Om jag sen kör COMMIT
+--     (eller något som gör implicit commit) sparas en bokning utan platser och utan betalning]
+
+-- Anrop 3. Anna bokar 0 platser
+CALL book_tickets(1, 1, 0, @id);
+--    [Fel 1644 (SQLSTATE 45000): Antal platser måste vara minst 1. Ingenting ändras]
+
+-- ==================================================
+-- DEL G · Diskutera
+-- ==================================================
+-- 1. Vilka procedurer hade du hellre skrivit som en vanlig fråga i Node?
+
+--    [De enkla listorna, som get_program. book_tickets passar bättre i databasen,
+--          eftersom den har en transaktion]
+
+-- 2. Behövs can_book om book_tickets ändå stoppas av constraints?
+
+--      [Ja, den ger ett tydligt meddelande innan man bokar. Constraints ger bara ett fel efteråt]
+
+-- 3. Vad vinner du på att bokningen ligger i en procedur?
+
+--          [Båda apparna bokar på samma sätt, och man ändrar bara på ett ställe]
+
+-- 4. Vad händer om någon kör ett gammalt skript från git?
+
+--    [Den gamla versionen kommer tillbaka och ändringen försvinner.
+--          Därför ska man alltid spara skriptet i git]
