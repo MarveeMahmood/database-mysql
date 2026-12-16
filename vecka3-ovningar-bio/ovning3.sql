@@ -289,4 +289,98 @@ INNER JOIN movie m     ON m.movieId     = s.screeningMovieId
 ORDER BY l.logId;
 -- ==================================================================================
 
+-- ==================================================
+-- DEL D.  Lediga platser följer bokningarna
+-- New robots on booking: they keep the seat count right, so nobody has to do it by hand.
+-- ==================================================
+
+-- Uppgift: Skriv tre triggers på booking.
+
+-- Ny bokning → minska lediga platser
+DROP TRIGGER IF EXISTS trg_booking_after_insert;
+DELIMITER //
+CREATE TRIGGER trg_booking_after_insert
+AFTER INSERT ON booking
+FOR EACH ROW
+BEGIN
+  UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - NEW.bookingSeats
+  WHERE screeningId = NEW.bookingScreeningId;
+END //
+DELIMITER ;
+
+-- Borttagen bokning → lägg tillbaka platserna
+DROP TRIGGER IF EXISTS trg_booking_after_delete;
+DELIMITER //
+CREATE TRIGGER trg_booking_after_delete
+AFTER DELETE ON booking
+FOR EACH ROW
+BEGIN
+  UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft + OLD.bookingSeats
+  WHERE screeningId = OLD.bookingScreeningId;
+END //
+DELIMITER ;
+
+-- Ändrad bokning → lägg tillbaka OLD på gamla visningen, dra av NEW på nya
+DROP TRIGGER IF EXISTS trg_booking_after_update;
+DELIMITER //
+CREATE TRIGGER trg_booking_after_update
+AFTER UPDATE ON booking
+FOR EACH ROW
+BEGIN
+  UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft + OLD.bookingSeats
+  WHERE screeningId = OLD.bookingScreeningId;
+
+  UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - NEW.bookingSeats
+  WHERE screeningId = NEW.bookingScreeningId;
+END //
+DELIMITER ;
+-- -----------------------
+-- Testa. Lediga platser för visning 5 och 6 efter varje steg (start: 5 = 30, 6 = 12).
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (4, 6, 3);
+SET @b = LAST_INSERT_ID();
+SELECT screeningId, screeningSeatsLeft FROM screening WHERE screeningId IN (5, 6);
+--    [5: 30, 6: 9]
+
+UPDATE booking SET bookingSeats = 5 WHERE bookingId = @b;
+SELECT screeningId, screeningSeatsLeft FROM screening WHERE screeningId IN (5, 6);
+--    [5: 30, 6: 7]   (+3 tillbaka, −5 igen)
+
+UPDATE booking SET bookingScreeningId = 5 WHERE bookingId = @b;
+SELECT screeningId, screeningSeatsLeft FROM screening WHERE screeningId IN (5, 6);
+--    [5: 25, 6: 12]  (5 platser flyttade från visning 6 till 5)
+
+DELETE FROM booking WHERE bookingId = @b;
+SELECT screeningId, screeningSeatsLeft FROM screening WHERE screeningId IN (5, 6);
+--    [5: 30, 6: 12]  (tillbaka till start)
+
+-- Uppgift: Visning 3 har 2 lediga platser. Boka 3. Vilket fel, från vilken tabell? Hamnade bokningen i booking?
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (2, 3, 3);
+-- [HY000][3819] Check constraint 'chk_seats_left' is violated.
+--    [Fel 3819: chk_seats_left – från tabellen screening (triggern försökte sätta −1).
+
+--     Nej, bokningen sparades inte. Triggern är en del av satsen, så hela INSERT ångrades]
+
+-- Uppgift: Kollegans trigger med UPDATE booking i en AFTER INSERT-trigger. Vilket fel? Hur borde det lösas?
+DROP TRIGGER IF EXISTS trg_booking_after_insert_date;
+DELIMITER //
+CREATE TRIGGER trg_booking_after_insert_date
+AFTER INSERT ON booking
+FOR EACH ROW
+BEGIN
+  UPDATE booking SET bookingCreatedAt = NOW() WHERE bookingId = NEW.bookingId;
+END //
+DELIMITER ;
+
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (4, 5, 1);
+-- [HY000][1442] Can't update table 'booking' in stored function/trigger because it is already used by statement which invoked this stored function/trigger.
+
+--    [Fel 1442: Can't update table 'booking' because it is
+--     already used by statement which invoked this trigger.
+--     En trigger får inte ändra sin egen tabell.
+--     Lösning: BEFORE INSERT med SET NEW.bookingCreatedAt = NOW();  eller bara använda
+--     DEFAULT CURRENT_TIMESTAMP som kolumnen redan har]
+
+DROP TRIGGER IF EXISTS trg_booking_after_insert_date;
+
+-- A robot that tries to edit the paper it's standing on. MySQL said no. 🙃
 
