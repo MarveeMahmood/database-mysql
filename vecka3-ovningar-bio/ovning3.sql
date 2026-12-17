@@ -462,3 +462,193 @@ GROUP BY m.movieId, m.movieTitle
 ORDER BY snittbetyg DESC, m.movieTitle;
 --    [Kaffe och kaos 1 – 4.0, Norrsken 2 – 4.0, Lilla draken 2 – 3.0,
 --     sedan Robotkatten, Sista tåget, Vinterljus med 0 och NULL]
+
+
+
+-- ==================================================
+-- DEL F. Helheten: trigger, procedur och transaktion
+-- Now the robots handle the seats. Manager Max has to learn to stop doing their job.
+-- (Triggrarna från Del D måste finnas.)
+-- -- (Triggrarna från Del D måste finnas.)
+--    [Jag behöver triggrarna från Del D, eftersom det är de som minskar och lägger tillbaka
+--     lediga platser när en bokning läggs in eller tas bort. Utan dem kan jag inte se
+--     problemet i F1, och i F2 och F3 skulle platserna inte ändras alls]
+-- ==================================================
+-- F1. Förstå: dubbelt upp
+-- Uppgift: Skapa book_tickets från Övningar 2 (den som själv minskar screeningSeatsLeft),
+--          med triggrarna från Del D på plats. Visning 5 har 30 lediga platser.
+--          Gissa hur många den har efter CALL book_tickets(4, 5, 2, @id);
+
+-- --------------------------------------------------
+
+DROP PROCEDURE IF EXISTS book_tickets;
+DELIMITER //
+CREATE PROCEDURE book_tickets(IN p_customerId INT, IN p_screeningId INT, IN p_seats INT,
+                              OUT p_bookingId INT)
+BEGIN
+  DECLARE v_price DECIMAL(6,2);
+
+  IF p_seats <= 0 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Antal platser måste vara minst 1';
+  END IF;
+
+  SELECT screeningPrice INTO v_price FROM screening WHERE screeningId = p_screeningId;
+
+  START TRANSACTION;
+    INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats)
+    VALUES (p_customerId, p_screeningId, p_seats);
+    SET p_bookingId = LAST_INSERT_ID();
+
+    UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - p_seats
+    WHERE screeningId = p_screeningId;
+
+    UPDATE customer SET customerBalance = customerBalance - p_seats * v_price
+    WHERE customerId = p_customerId;
+  COMMIT;
+END //
+DELIMITER ;
+
+-- Gissning: [Johan books 2 seats. procedure takes 2, the trigger takes 2. Who's counting? Apparently both.]
+CALL book_tickets(4, 5, 2, @id);
+SELECT screeningSeatsLeft FROM screening WHERE screeningId = 5;
+--    [26 , inte 28. Platserna minskades två gånger:
+--     en gång av triggern (efter INSERT) och en gång av procedurens egen UPDATE]
+
+-- --------------------------------------------------
+-- F2 · Skriv om book_tickets
+-- Uppgift: Skriv en ny version som låter triggern sköta platserna.
+--          Behåll transaktionen, EXIT HANDLER och kontrollen av visningen.
+-- --------------------------------------------------
+
+DROP PROCEDURE IF EXISTS book_tickets;
+DELIMITER //
+CREATE PROCEDURE book_tickets(IN p_customerId INT, IN p_screeningId INT, IN p_seats INT,
+                              OUT p_bookingId INT)
+BEGIN
+  DECLARE v_price DECIMAL(6,2);
+
+  DECLARE EXIT HANDLER FOR SQLEXCEPTION
+  BEGIN
+    ROLLBACK;
+    RESIGNAL;
+  END;
+
+  IF p_seats <= 0 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Antal platser måste vara minst 1';
+  END IF;
+
+  SELECT screeningPrice INTO v_price FROM screening WHERE screeningId = p_screeningId;
+
+  IF v_price IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Visningen finns inte';
+  END IF;
+
+  START TRANSACTION;
+    INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats)
+    VALUES (p_customerId, p_screeningId, p_seats);
+    SET p_bookingId = LAST_INSERT_ID();
+    -- Ingen UPDATE av platser här , triggern gör det from del D..
+
+    UPDATE customer SET customerBalance = customerBalance - p_seats * v_price
+    WHERE customerId = p_customerId;
+  COMMIT;
+END //
+DELIMITER ;
+
+-- Uppgift: Erik bokar Kaffe och kaos. Hur många lediga platser och hur mycket pengar har han kvar?
+CALL book_tickets(2, 2, 1, @id);
+SELECT screeningSeatsLeft FROM screening WHERE screeningId = 2;
+SELECT customerBalance FROM customer WHERE customerId = 2;
+--    [Visning 2: 38 lediga (39 − 1). Erik: 70 kr (200 − 130)]
+
+-- Uppgift: Visning 3 har bara 2 platser. Var kommer felet ifrån nu, och har Erik fått tillbaka sina pengar?
+CALL book_tickets(2, 3, 3, @id);
+-- [2026-12-17 21:15:42:648] [HY000][3819] Check constraint 'chk_seats_left' is violated.
+
+
+SELECT customerBalance FROM customer WHERE customerId = 2;
+--    [Fel 3819: chk_seats_left. Felet kommer nu från triggern på booking,
+--     när den försöker sätta visning 3 till −1.
+--     Erik har fortfarande 70 kr – pengarna drogs aldrig, och handlern körde ROLLBACK]
+
+
+-- --------------------------------------------------
+-- F3 · Skriv cancel_booking
+-- Uppgift: Skriv cancel_booking(IN p_bookingId INT, OUT p_refund DECIMAL(8,2)) som avbokar.
+--          Hämta kund och belopp med JOIN. Stoppa med "Bokningen finns inte".
+--          I en transaktion: sätt in beloppet och ta bort bokningen. Triggern lägger tillbaka platserna.
+-- --------------------------------------------------
+DROP PROCEDURE IF EXISTS cancel_booking;
+DELIMITER //
+CREATE PROCEDURE cancel_booking(IN p_bookingId INT, OUT p_refund DECIMAL(8,2))
+BEGIN
+  DECLARE v_customerId INT;
+  DECLARE v_amount DECIMAL(8,2);
+
+  DECLARE EXIT HANDLER FOR SQLEXCEPTION
+  BEGIN
+    ROLLBACK;
+    RESIGNAL;
+  END;
+
+  SELECT b.bookingCustomerId, b.bookingSeats * s.screeningPrice
+  INTO v_customerId, v_amount
+  FROM booking b
+  INNER JOIN screening s ON s.screeningId = b.bookingScreeningId
+  WHERE b.bookingId = p_bookingId;
+
+  IF v_customerId IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Bokningen finns inte';
+  END IF;
+
+  START TRANSACTION;
+    UPDATE customer SET customerBalance = customerBalance + v_amount
+    WHERE customerId = v_customerId;
+
+    DELETE FROM booking WHERE bookingId = p_bookingId;
+  COMMIT;
+
+  SET p_refund = v_amount;
+END //
+DELIMITER ;
+
+
+-- Uppgift: Hur mycket får Anna tillbaka, vad är hennes saldo och hur många platser är lediga på visning 1?
+CALL cancel_booking(1, @r);
+SELECT @r;
+SELECT customerBalance FROM customer WHERE customerId = 1;
+SELECT screeningSeatsLeft FROM screening WHERE screeningId = 1;
+--    [Anna får tillbaka 300 kr (2 × 150). Saldo: 800 kr. Visning 1: 77 lediga (75 + 2)]
+
+-- Uppgift: Vad händer om du kör samma anrop en gång till?
+CALL cancel_booking(1, @r);
+-- [2026-12-17 21:25:49:591] [45000][1644] Bokningen finns inte
+--    [Fel: Bokningen finns inte. Inget ändras – Anna får inte pengarna två gånger]
+
+-- Cancel once: refund. Cancel twice: nice try, Anna.
+
+-- ==================================================
+-- DEL G.  Diskutera
+-- ==================================================
+-- 1. En ny utvecklare kör INSERT INTO booking direkt från Node och undrar varför
+--    screeningSeatsLeft ändras av sig själv. Hur hade du kunnat förhindra förvirringen?
+--    [Dokumentera triggrarna, t.ex. i README, och använda tydliga namn som trg_booking_after_insert.
+--     Man kan också se dem med SHOW TRIGGERS FROM bio;]
+
+-- 2. Vilka triggers körs när någon bokar en plats? Är det en risk?
+--    [trg_booking_after_insert ändrar screening, och då körs också
+--     trg_screening_before_update och trg_screening_after_update.
+--     Risken är att det blir svårt att följa vad som händer när triggers startar andra triggers]
+
+-- 3. Var hade du lagt kontrollen "kunden får bara recensera en film hen har bokat"?
+--    [I en trigger, då gäller regeln alltid, oavsett vilken app som skriver.
+--     Nackdelen är att den är "osynlig" i koden. Appen kan dessutom kolla först
+--     för att visa ett vänligare meddelande]
+
+-- 4. Lista all logik i databasen. Var ska listan finnas?
+--    [Procedurer: get_program, movies_in_genre, customer_bookings, seats_left, customer_spent,
+--     screening_stats, ticket_price, can_book, book_tickets, cancel_booking (m.fl.)
+--     Triggers: på movie, customer, screening, booking och review.
+--     Constraints: PK, FK, UNIQUE, NOT NULL och CHECK.
+--     Listan ska ligga i git, t.ex. i README, tillsammans med alla .sql-skript]
+
