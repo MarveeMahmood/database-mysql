@@ -144,3 +144,71 @@ SELECT * FROM v_occupancy ORDER BY percentFull DESC;
 -- Johan has zero bookings and still gets his own row. Participation trophy.
 
 
+-- ==================================================
+-- DEL C · Ändra data genom en view
+-- Can you move furniture through a window? Sometimes.
+-- ==================================================
+DROP VIEW IF EXISTS v_cheap;
+CREATE VIEW v_cheap AS
+SELECT screeningId, screeningPrice
+FROM screening
+WHERE screeningPrice < 120;
+
+-- Steg 1
+SELECT * FROM v_cheap;
+--    [3 rader: visning 3 (100), 5 (100) och 6 (90)]
+
+-- Steg 2
+UPDATE v_cheap SET screeningPrice = 95 WHERE screeningId = 6;
+SELECT * FROM screening WHERE screeningId = 6;
+--    [Priset är 95 i tabellen screening]
+
+-- Steg 3
+UPDATE v_cheap SET screeningPrice = 200 WHERE screeningId = 3;
+SELECT * FROM v_cheap;
+--    [Visning 3 är borta från viewn]
+
+-- Uppgift: Ändrades tabellen screening i steg 2, eller bara viewn?
+--    [Tabellen. Viewn har ingen egen data, så en UPDATE genom viewn ändrar tabellen]
+
+-- Uppgift: Vart tog visning 3 vägen i steg 3? Varför kan det vara ett problem?
+--    [Den finns kvar i screening, men 200 är inte under 120, så den syns inte längre i viewn.
+--     Problemet är att man kan ändra en rad så att den "försvinner" ur viewn man jobbar med.
+--     Det är förvirrande, och viewn skyddar inte sina egna regler]
+
+-- Kört bio_setup.sql igen, och skapat om v_cheap med WITH CHECK OPTION:
+CREATE OR REPLACE VIEW v_cheap AS
+SELECT screeningId, screeningPrice
+FROM screening
+WHERE screeningPrice < 120
+WITH CHECK OPTION;
+
+-- Uppgift: Kör steg 3 igen. Vilket fel får du nu?
+UPDATE v_cheap SET screeningPrice = 200 WHERE screeningId = 3;
+-- [2026-12-18 02:22:28:362] [HY000][1369] CHECK OPTION failed 'bio.v_cheap'
+--    [Fel 1369: CHECK OPTION failed 'bio.v_cheap'. Det nya priset passar inte viewns WHERE]
+
+-- Uppgift: Prova att sätta 110. Går det igenom? Varför?
+UPDATE v_cheap SET screeningPrice = 110 WHERE screeningId = 3;
+--    [Ja. 110 är fortfarande under 120, så raden stannar kvar i viewn]
+
+-- WITH CHECK OPTION: you can change things, but only if they still fit through the window.
+
+-- Skapade om de fyra views från Del B (bio_setup tog bort dem), och provat:
+
+-- A
+UPDATE v_customer_summary SET customerBalance = 0 WHERE customerId = 1;
+-- [2026-12-18 02:26:51:682] [HY000][1288] The target table v_customer_summary of the UPDATE is not updatable
+--    [Fel 1288: The target table v_customer_summary of the UPDATE is not updatable.
+
+--     Viewn har GROUP BY och SUM/COUNT. En rad i viewn är byggd av många rader i tabellerna,
+--     så MySQL vet inte vilken rad den ska ändra]
+
+-- B
+UPDATE v_booking_details SET bookingSeats = 3 WHERE bookingId = 2;
+SELECT screeningSeatsLeft FROM screening WHERE screeningId = 2;
+--    [Det går igenom. Men visning 2 har fortfarande 39 lediga platser, fast Erik nu har 3 platser
+--     (borde vara 37). Att ändra genom en view ändrar bara kolumnen , den följer inte våra
+--     regler för bokningar. Bättre att ändra bokningar via en procedur]
+
+
