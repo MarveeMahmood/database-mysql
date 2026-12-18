@@ -273,7 +273,7 @@ SELECT * FROM v_occupancy WHERE screeningId = 6;
 --     och efter ROLLBACK är den borta även i viewn. Viewn har ingen egen data]
 
 -- ==================================================
--- DEL E · När tabellen ändras
+-- DEL E. När tabellen ändras
 -- ==================================================
 ALTER TABLE hall RENAME COLUMN hallName TO hallTitle;
 SELECT * FROM v_program;
@@ -296,3 +296,21 @@ SELECT * FROM v_program;
 -- Uppgift: Hur kan teamet upptäcka sådana fel innan de når produktion?
 --    [Spara alla views i git och testa dem efter varje ändring av tabellerna,
 --     t.ex. genom att köra SELECT mot alla views i en testmiljö först]
+
+
+-- ==================================================
+-- DEL F. Diskutera
+-- ==================================================
+-- 1. Vad är skillnaden mellan en view, en stored procedure och en tabell? När väljer du vilken?
+--    [Tabell: sparar data. View: en sparad SELECT, används för att läsa och för rapporter.
+--     Procedur: ett sparat jobb med logik som kan ändra data, t.ex. en bokning]
+
+-- 2. Varför är v_booking_details bekvämare för en Node-utvecklare än fyra JOIN i koden?
+--    [Kortare och enklare kod, färre fel. Om tabellerna ändras rättar man bara viewn]
+
+-- 3. Blir en fråga snabbare av att den ligger i en view?
+--    [Nej. Viewn kör samma SELECT varje gång. Det är index som gör frågor snabbare]
+
+-- 4. Rapportverktyget ska se intäkter men aldrig e-post eller saldo. Hur hjälper en view?
+--    [Man gör en view med bara intäkterna, utan e-post och saldo, och ger verktyget
+--     rätt att läsa viewn men inte tabellerna]
