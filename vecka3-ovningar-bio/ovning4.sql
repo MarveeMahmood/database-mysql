@@ -42,7 +42,7 @@ SELECT * FROM v_mystery ORDER BY antal DESC, movieTitle;
 -- COUNT(*) counts the empty chair too. COUNT(screeningId) only counts people actually sitting in it.
 
 -- --------------------------------------------------
--- A2 · Är viewn en kopia?
+-- A2. Är viewn en kopia?
 -- --------------------------------------------------
 DROP VIEW IF EXISTS v_rich_customers;
 
@@ -70,7 +70,7 @@ SELECT * FROM v_rich_customers;
 -- Erik got rich for exactly one SELECT. Enjoy it while it lasts, Erik.
 
 -- ==================================================
--- DEL B · Skriv views med JOIN
+-- DEL B. Skriv views med JOIN
 -- Four new windows. Build them once, look through them forever.
 -- ==================================================
 
@@ -145,7 +145,7 @@ SELECT * FROM v_occupancy ORDER BY percentFull DESC;
 
 
 -- ==================================================
--- DEL C · Ändra data genom en view
+-- DEL C. Ändra data genom en view
 -- Can you move furniture through a window? Sometimes.
 -- ==================================================
 DROP VIEW IF EXISTS v_cheap;
@@ -211,4 +211,88 @@ SELECT screeningSeatsLeft FROM screening WHERE screeningId = 2;
 --     (borde vara 37). Att ändra genom en view ändrar bara kolumnen , den följer inte våra
 --     regler för bokningar. Bättre att ändra bokningar via en procedur]
 
+-- ==================================================
 
+-- DEL D. Views tillsammans med procedurer och transaktioner
+-- Körde bio_setup.sql och skapade om de fyra views från Del B.
+-- ==================================================
+DROP PROCEDURE IF EXISTS customer_report;
+DELIMITER //
+CREATE PROCEDURE customer_report(IN p_customerId INT)
+BEGIN
+  SELECT movieTitle, screeningStart, bookingSeats, total
+  FROM v_booking_details
+  WHERE customerId = p_customerId
+  ORDER BY screeningStart;
+END //
+DELIMITER ;
+
+CALL customer_report(2);
+--    [Kaffe och kaos  2026-12-18 18:00  1 plats   130
+--     Norrsken        2026-12-18 19:00  3 platser 450]
+
+-- The procedure just looks through the window. No JOINs needed.
+
+-- --------------------------------------------------
+
+-- D2. Viewn följer med transaktionen
+-- Uppgift: Johan bokar 3 platser på Robotkatten (visning 6, 90 kr) i en transaktion.
+--          Gissa vad v_customer_summary och v_occupancy visar efteråt.
+-- --------------------------------------------------
+-- Gissning: [Johan finally books something: 3 seats, 270 kr. Robotkatten gets 25 % full. Big night.]
+START TRANSACTION;
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (4, 6, 3);
+UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - 3 WHERE screeningId = 6;
+UPDATE customer  SET customerBalance = customerBalance - 3 * 90 WHERE customerId = 4;
+COMMIT;
+
+SELECT * FROM v_customer_summary WHERE customerId = 4;
+--    [Johan: 1 bokning, 3 platser, totalt 270, saldo 30]
+SELECT * FROM v_occupancy WHERE screeningId = 6;
+--    [Visning 6: 12 platser, 3 sålda, 25.0 %]
+
+-- Uppgift: Gör samma sak igen, men avsluta med ROLLBACK. Läs från views före och efter ROLLBACK.
+-- (Körde bio_setup.sql och skapade om views först, så att Johan har 300 kr igen)
+START TRANSACTION;
+INSERT INTO booking (bookingCustomerId, bookingScreeningId, bookingSeats) VALUES (4, 6, 3);
+UPDATE screening SET screeningSeatsLeft = screeningSeatsLeft - 3 WHERE screeningId = 6;
+UPDATE customer  SET customerBalance = customerBalance - 3 * 90 WHERE customerId = 4;
+
+SELECT * FROM v_customer_summary WHERE customerId = 4;   -- före ROLLBACK
+SELECT * FROM v_occupancy WHERE screeningId = 6;
+--    [Före: Johan 1 bokning, 270 kr, saldo 30. Visning 6: 3 sålda, 25.0 %]
+
+ROLLBACK;
+
+SELECT * FROM v_customer_summary WHERE customerId = 4;   -- efter ROLLBACK
+SELECT * FROM v_occupancy WHERE screeningId = 6;
+--    [Efter: Johan 0 bokningar, 0 kr, saldo 300. Visning 6: 0 sålda, 0.0 %]
+
+-- Uppgift: Vad ser du?
+--    [Viewn visar alltid tabellerna just nu. Inne i min transaktion ser jag bokningen,
+--     och efter ROLLBACK är den borta även i viewn. Viewn har ingen egen data]
+
+-- ==================================================
+-- DEL E · När tabellen ändras
+-- ==================================================
+ALTER TABLE hall RENAME COLUMN hallName TO hallTitle;
+SELECT * FROM v_program;
+-- [2026-12-18 03:00:15:805] [HY000][1356] View 'bio.v_program' references invalid table(s) or column(s) or function(s) or definer/invoker of view lack rights to use them
+--    [Fel 1356: View 'bio.v_program' references invalid table(s) or column(s)...
+
+--     Viewn letar efter hallName, som inte finns längre]
+
+SELECT * FROM v_occupancy;
+--    [Fungerar! v_occupancy använder bara hallSeats, inte hallName]
+
+-- Uppgift: Varför är det skillnad?
+--    [En view sparar bara sin SELECT-text. Den går sönder bara om den använder
+--     kolumnen som bytte namn]
+
+ALTER TABLE hall RENAME COLUMN hallTitle TO hallName;
+SELECT * FROM v_program;
+--    [Ja, viewn fungerar igen]
+
+-- Uppgift: Hur kan teamet upptäcka sådana fel innan de når produktion?
+--    [Spara alla views i git och testa dem efter varje ändring av tabellerna,
+--     t.ex. genom att köra SELECT mot alla views i en testmiljö först]

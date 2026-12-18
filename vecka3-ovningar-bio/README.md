@@ -14,10 +14,8 @@ bio_setup.sql (Creates the cinema: movies, genres, halls, screenings, customers 
 ovning1.md and ovning1.sql (ER diagram, JOIN and transactions. How the tables connect, and how a booking is saved all at once or not at all.)
 ovning2.sql (Stored procedures. Ready-made jobs the app can call by name, like "book tickets" or "show today's program".)
 ovning3.sql (Triggers. Rules that run by themselves when data changes, and how they work together with procedures.)
+ovning4.sql (Views. Saved SELECTs with a name, like windows into the cinema that always show live data.)
 images (My ER diagrams, drawn in draw.io.)
-
-Övning 4 (views) is not done yet.
-
 Logic in the database
 
 Procedures:
@@ -32,6 +30,7 @@ ticket_price (Changes the price by age. Kids under 12 pay half, 65+ get 30 % off
 can_book (Checks if a booking is possible before it is made: seats, money and that the screening exists.)
 book_tickets (Makes the whole booking in one call: saves the booking and takes the money.)
 cancel_booking (Cancels a booking and gives the money back, like a refund at the ticket desk.)
+customer_report (Shows a customer's bookings by reading from v_booking_details instead of writing JOINs.)
 
 Triggers:
 
@@ -46,6 +45,13 @@ trg_booking_after_update (Moves the seats when a booking is changed or moved to 
 trg_booking_after_delete (Gives the seats back when a booking is cancelled.)
 trg_review_before_insert (Only lets customers review a movie they have booked.)
 
+Views:
+
+v_program (The program: screenings with movie, hall, time, price and free seats.)
+v_booking_details (Every booking with customer, movie, time, seats and total price.)
+v_customer_summary (Each customer's number of bookings, seats and total spent, even customers with no bookings.)
+v_occupancy (How full each screening is, in percent.)
+
 Constraints:
 
 primary keys and foreign keys (Every row has its own id, and a booking can only point to a customer and screening that exist.)
@@ -57,11 +63,8 @@ The seats left on a screening are updated by the booking triggers, not by the ap
 
 About the comments
 
-The fun comments in English are just for my own learning. They helped me remember the concepts, and especially the difference between them, like procedure vs trigger. 
+The fun comments in English are just for my own learning. They helped me remember the concepts, and especially the difference between them, like procedure vs trigger. The answers to the questions are in Swedish.
 
-The answers to the questions are in Swedish.
+Just for fun
 
-## Just for fun 
-
-
-I can't go to the cinema anymore without thinking about triggers and having flashbacks of error 3819, while holding popcorn in one hand😁🍿
+I can't go to the cinema anymore without thinking about triggers and having flashbacks of error 3819, while holding popcorn in one hand 😁🍿
