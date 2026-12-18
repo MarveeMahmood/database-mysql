@@ -68,3 +68,79 @@ SELECT * FROM v_rich_customers;   -- 2
 UPDATE customer SET customerBalance = 200 WHERE customerId = 2;
 SELECT * FROM v_rich_customers;
 -- Erik got rich for exactly one SELECT. Enjoy it while it lasts, Erik.
+
+-- ==================================================
+-- DEL B · Skriv views med JOIN
+-- Four new windows. Build them once, look through them forever.
+-- ==================================================
+
+-- v_program (3 tabeller: screening → movie, screening → hall)
+DROP VIEW IF EXISTS v_program;
+CREATE VIEW v_program AS
+SELECT s.screeningId, m.movieTitle, h.hallName,
+       s.screeningStart, s.screeningPrice, s.screeningSeatsLeft
+FROM screening s
+INNER JOIN movie m ON m.movieId = s.screeningMovieId
+INNER JOIN hall  h ON h.hallId  = s.screeningHallId;
+
+-- v_booking_details (4 tabeller: booking → customer, booking → screening → movie)
+DROP VIEW IF EXISTS v_booking_details;
+CREATE VIEW v_booking_details AS
+SELECT b.bookingId, c.customerId, c.customerName, m.movieTitle,
+       s.screeningStart, b.bookingSeats,
+       b.bookingSeats * s.screeningPrice AS total
+FROM booking b
+INNER JOIN customer c  ON c.customerId  = b.bookingCustomerId
+INNER JOIN screening s ON s.screeningId = b.bookingScreeningId
+INNER JOIN movie m     ON m.movieId     = s.screeningMovieId;
+
+-- v_customer_summary (3 tabeller: customer → booking → screening). Alla kunder, även Johan.
+DROP VIEW IF EXISTS v_customer_summary;
+CREATE VIEW v_customer_summary AS
+SELECT c.customerId, c.customerName,
+       COUNT(b.bookingId)                                  AS bookingCount,
+       COALESCE(SUM(b.bookingSeats), 0)                    AS seatCount,
+       COALESCE(SUM(b.bookingSeats * s.screeningPrice), 0) AS totalPaid,
+       c.customerBalance
+FROM customer c
+LEFT JOIN booking b   ON b.bookingCustomerId = c.customerId
+LEFT JOIN screening s ON s.screeningId       = b.bookingScreeningId
+GROUP BY c.customerId, c.customerName, c.customerBalance;
+
+-- v_occupancy (3 tabeller: screening → movie, screening → hall)
+DROP VIEW IF EXISTS v_occupancy;
+CREATE VIEW v_occupancy AS
+SELECT s.screeningId, m.movieTitle, s.screeningStart, h.hallSeats,
+       h.hallSeats - s.screeningSeatsLeft                         AS sold,
+       ROUND((h.hallSeats - s.screeningSeatsLeft) * 100 / h.hallSeats, 1) AS percentFull
+FROM screening s
+INNER JOIN movie m ON m.movieId = s.screeningMovieId
+INNER JOIN hall  h ON h.hallId  = s.screeningHallId;
+
+-- Använd views i stället för att skriva JOIN igen:
+
+-- 1. Uppgift: Visa programmet för den 19 december med v_program. Vilka två filmer går den dagen?
+SELECT * FROM v_program WHERE DATE(screeningStart) = '2026-12-19' ORDER BY screeningStart;
+--    [Lilla draken 13:00 och Sista tåget 21:00]
+
+-- 2. Uppgift: Visa alla bokningar för Anna med v_booking_details. Hur många rader och vilken totalsumma?
+SELECT * FROM v_booking_details WHERE customerId = 1;
+SELECT SUM(total) FROM v_booking_details WHERE customerId = 1;
+--    [3 rader, totalt 1220 kr]
+
+-- 3. Uppgift: Visa kunderna i v_customer_summary som har betalat mer än 1000 kr, störst först.
+SELECT * FROM v_customer_summary WHERE totalPaid > 1000 ORDER BY totalPaid DESC;
+--    [Sara 1400, Anna 1220]
+
+-- 4. Uppgift: Vilken visning är fullast enligt v_occupancy, och hur många procent?
+SELECT * FROM v_occupancy ORDER BY percentFull DESC;
+--    [Visning 3, Lilla draken: 10 av 12 platser sålda = 83.3 %]
+
+-- 5. Uppgift: Vilka JOIN i v_customer_summary måste vara LEFT för att Johan ska synas med 0?
+--    [Båda. LEFT JOIN booking behåller Johan fast han inte har bokningar.
+--     LEFT JOIN screening behövs också, annars försvinner hans rad igen
+--     eftersom det inte finns någon visning att matcha]
+
+-- Johan has zero bookings and still gets his own row. Participation trophy.
+
+
